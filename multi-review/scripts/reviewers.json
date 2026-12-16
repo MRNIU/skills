@@ -1,0 +1,5 @@
+{
+  "claude":   {"provider": "hikari-claude", "model": "claude-opus-5-5", "reasoningEffort": "high"},
+  "deepseek": {"provider": "deepseek-account", "model": "deepseek-flash", "reasoningEffort": "high"},
+  "gemini":   {"provider": "hikariapi", "model": "gemini-4-carbon"}
+}

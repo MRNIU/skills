@@ -1,0 +1,6 @@
+interface:
+  display_name: "Git 提交与分支操作"
+  short_description: "核对改动范围、精确暂存并提交，按明确请求推送或清理本地分支"
+  default_prompt: "使用 $smart-commit 核对本次 Git 改动范围，按我的要求起草信息、提交、推送或清理本地失效分支。"
+policy:
+  allow_implicit_invocation: true
