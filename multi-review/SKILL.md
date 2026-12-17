@@ -1,6 +1,6 @@
 ---
 name: multi-review
-description: "由当前 GPT 主持，默认通过 DSH 并行调用 Claude Opus 5.5 high、DeepSeek V4.1 Flash high 和 Gemini Carbon，独立审查、补证并挑战最终建议。用于明确要求跨模型联合 review 代码、比较架构、评估简化、复核历史结论或综合多份报告。普通审查、只要本地对抗审查、询问或修改本 Skill 时不自动发送项目材料。"
+description: "由当前 GPT 主持，通过 DSH 并行调用 scripts/reviewers.json 中配置的 Claude、DeepSeek 和 Gemini 审查者，独立审查、补证并挑战最终建议。用于明确要求跨模型联合 review 代码、比较架构、评估简化、复核历史结论或综合多份报告。普通审查、只要本地对抗审查、询问或修改本 Skill 时不自动发送项目材料。"
 ---
 
 # 多模型联合审查
@@ -16,7 +16,7 @@ GPT 对原始目标、取证、裁决和后续授权负责。每名外部审查�
 
 ## 选择参与者
 
-- 首轮与交叉反驳默认都由 Claude Opus 5.5 high、DeepSeek V4.1 Flash high 和 Gemini 4 Carbon 并行参与，省略 `--to` 即可。Gemini 使用 `gemini-4-carbon` 和供应商默认推理设置。
+- 首轮与交叉反驳默认都由 `scripts/reviewers.json` 中配置的审查者并行参与，省略 `--to` 即可。模型、供应商和推理强度以该配置文件为准。配置中没有推理强度时，使用 DSH 或供应商的默认设置。
 - 用户只指定部分模型时，使用 `--to` 指定名称或组合，如 `--to gemini`、`--to claude,deepseek`。后续轮次沿用本轮范围，只向获准且上一轮成功的审查者派发，不自动增加供应商。
 
 ## 选择主问题
@@ -29,6 +29,8 @@ GPT 对原始目标、取证、裁决和后续授权负责。每名外部审查�
 | 方案是否合理、跨仓协作、架构取舍 | `--mode design` | 原目标是否成立？以需求、职责、迁移与维护成本、风险统一比较现状和候选方案，允许维持现状。只问架构时不展开实现细节。 |
 | 减少复杂度、删除、合并或解耦 | `--mode simplify` | 每项机制的使用者、现有替代、失去的能力、收益与最小行为对照是什么？区分重复实现和有实际作用的保护。 |
 | 旧意见还成立吗、修复后复审、综合多份报告 | `--mode recheck --prior "$tmp/prior.json"` | 按旧编号对照当前证据。区分已修复、部分修复、仍然成立、原结论错误、已失效、待验证。建议类说明采纳程度与理由。 |
+
+当审查涉及多个层次的同一行为或数据时，按需使用[跨层一致性审计指引](references/cross-surface-audit.md)补充证据范围和验收条件。不要把它机械套用到只涉及单一边界的审查。
 
 ## 主持流程
 
@@ -89,6 +91,6 @@ python3 "$runner" --mode design --challenge "$tmp/claims.json" --supplement "$tm
 
 模型和认证分开维护。DSH 的 `~/.dsh/cordis.patch.yml` 中使用独立的 `@deepseek-ai/dsh-llm-pi-ai/provider` 条目给桌面和 Headless 共享供应商、协议、端点与模型目录，每种协议单独一条。凭据由 DSH 管理，配置只写 `apiKeyEnv` 引用。在“设置 → 模型”可更新密钥。共享条目的其他字段在主配置文件中改。不要在项目或 Skill 中写入密钥。桌面默认模型不控制审查。
 
-`scripts/reviewers.json` 只保存审查别名与 DSH 的 provider、model 和可选 reasoningEffort。新增参与者时先在 DSH 配好模型，再在此登记选择器。默认审查不自动纳入新参与者。迁移机器时须在新机器配置对应的 DSH 路由与账号。
+`scripts/reviewers.json` 是审查别名、DSH provider、model 和可选 reasoningEffort 的唯一项目内来源。Skill 描述不重复维护模型版本。报告实际参与者时，按本轮配置和 DSH 回执说明请求模型及可确认的实际结果，不把请求参数当作上游确认。新增参与者时先在 DSH 配好模型，再在此登记选择器。默认审查不自动纳入新参与者。迁移机器时须在新机器配置对应的 DSH 路由与账号。
 
 默认每方 300 秒，可用 `--timeout` 指定秒数。退出码 0 表示所选方返回结构有效，1 表示至少一方失败，2 表示输入拒绝。逐方查看 `report` 或 `error`。保留有效结果，注明阶段和失败原因。超时远端结果未知，不自动重发。

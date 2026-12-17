@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 | --- | --- |
-| [multi-review](multi-review/SKILL.md) | 由 GPT 主持，使用 DSH 并行调用 Claude、DeepSeek 和 Gemini Carbon，复核代码、架构和历史结论。 |
+| [multi-review](multi-review/SKILL.md) | 由 GPT 主持，按配置使用 DSH 并行调用多模型，复核代码、架构和历史结论。 |
 | [smart-commit](smart-commit/SKILL.md) | 根据实际修改选择暂存范围，编写提交信息，按授权执行提交、推送或分支清理。 |
 | [upstream-pr-driver](upstream-pr-driver/SKILL.md) | 核实 PR 边界和依赖，起草、审查或发布 PR。涉及提交时配合 `smart-commit`。 |
 
