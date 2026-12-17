@@ -1,4 +1,4 @@
 interface:
   display_name: "多模型联合审查"
-  short_description: "GPT 主持，默认由 Claude、DeepSeek 和 Gemini Carbon 并行审查与交叉复核"
+  short_description: "GPT 主持，默认由 Claude、DeepSeek 和 Gemini 并行审查与交叉复核"
   default_prompt: "使用 $multi-review 审查当前方案，独立挑战最终建议并说明阻塞项。"
