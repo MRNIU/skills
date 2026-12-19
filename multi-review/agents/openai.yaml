@@ -1,4 +1,0 @@
-interface:
-  display_name: "多模型联合审查"
-  short_description: "当前模型主持，默认由其他已配置模型并行审查与交叉复核"
-  default_prompt: "使用 $multi-review 审查当前方案，独立挑战最终建议并说明阻塞项。"

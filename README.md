@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 | --- | --- |
-| [multi-review](multi-review/SKILL.md) | 由当前会话模型主持，通过本机 magpie 网关并行调用排除发起方后的其他模型，复核代码、架构和历史结论。 |
+| [multi-review](multi-review/SKILL.md) | 由当前会话模型主持，按需邀请其他模型独立审查代码、设计、简化方案和历史结论。 |
 | [smart-commit](smart-commit/SKILL.md) | 根据实际修改选择暂存范围，编写提交信息，按授权执行提交、推送或分支清理。 |
 | [upstream-pr-driver](upstream-pr-driver/SKILL.md) | 核实 PR 边界和依赖，起草、审查或发布 PR。涉及提交时配合 `smart-commit`。 |
 
@@ -41,7 +41,7 @@ else
 fi
 ```
 
-仓库移动后更新共享入口即可。切换到缺少源文件的分支会使链接失效。`multi-review` 的外部审查进程单独禁用了 `agent-instructions`，不会自动加载全局指令。
+仓库移动后更新共享入口即可。切换到缺少源文件的分支会使链接失效。
 
 ## 通过软链接安装 Skill
 
@@ -62,5 +62,15 @@ done
 只链接 Skill 目录，保留各客户端已有的其他内容。若客户端同时扫描多个目录，同名 Skill 只需链接一次。更新仓库后，软链接会指向同一份内容。移动仓库后需要更新链接。
 
 ## 多模型审查
+
+明确调用 `$multi-review` 或要求跨模型审查时才向获准的外部模型发送材料。普通审查、本地独立子代理和仅要求对抗审查的任务留在本地。
+
+| 调用示例 | 执行深度 |
+| --- | --- |
+| `$multi-review quick 检查这个提交` | 主持者与一名外部模型独立审查。发现严重风险时说明阻塞项和升级理由。 |
+| `$multi-review 评估重构方案` | 默认 Standard。多模型并行审查，主持者合并补证后，仅对影响决策的分歧、严重风险或仍可检验的关键疑点发起反驳。 |
+| `$multi-review deep 复核架构决策` | Deep 始终独立挑战最终建议和关键前提，即使首轮意见一致。 |
+
+明确指定的深度优先。联合审查未指定深度时，明确要求对抗审查或涉及固件安全、控制权、失效保护等高风险决策会直接选择 Deep。反驳轮只发送待检验命题和必要证据。
 
 `multi-review` 需要 Python 3 和运行中的本机 magpie 网关。脚本直接请求网关的 `/v1/chat/completions`，不经过 DSH 等 agent CLI。网关地址取 `MAGPIE_ADDR`，未设置时读 `~/.config/magpie/gateway.json`，默认 `127.0.0.1:3425`。按 [review.py](multi-review/scripts/review.py) 中 `REVIEWERS` 的模型 id 在 magpie 中暴露模型；凭据和路由由 magpie 管理。审查会把选定的材料发给相应供应商，使用前确认允许外发的范围。
