@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 | --- | --- |
-| [multi-review](multi-review/SKILL.md) | 由 GPT 主持，按配置使用 DSH 并行调用多模型，复核代码、架构和历史结论。 |
+| [multi-review](multi-review/SKILL.md) | 由当前会话模型主持，通过本机 magpie 网关并行调用排除发起方后的其他模型，复核代码、架构和历史结论。 |
 | [smart-commit](smart-commit/SKILL.md) | 根据实际修改选择暂存范围，编写提交信息，按授权执行提交、推送或分支清理。 |
 | [upstream-pr-driver](upstream-pr-driver/SKILL.md) | 核实 PR 边界和依赖，起草、审查或发布 PR。涉及提交时配合 `smart-commit`。 |
 
@@ -63,4 +63,4 @@ done
 
 ## 多模型审查
 
-`multi-review` 需要 Python 3、可执行的 `dsh` 和已配置的模型。按 [reviewers.json](multi-review/scripts/reviewers.json) 中的名称配置 DSH，或将选择器改为自己的路由。网关地址和凭据由本机 DSH 管理。审查会把选定的材料发给相应供应商，使用前确认允许外发的范围。
+`multi-review` 需要 Python 3 和运行中的本机 magpie 网关。脚本直接请求网关的 `/v1/chat/completions`，不经过 DSH 等 agent CLI。网关地址取 `MAGPIE_ADDR`，未设置时读 `~/.config/magpie/gateway.json`，默认 `127.0.0.1:3425`。按 [review.py](multi-review/scripts/review.py) 中 `REVIEWERS` 的模型 id 在 magpie 中暴露模型；凭据和路由由 magpie 管理。审查会把选定的材料发给相应供应商，使用前确认允许外发的范围。

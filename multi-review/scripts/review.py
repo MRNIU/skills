@@ -7,13 +7,17 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+import socket
 import sys
-import tempfile
+import urllib.error
+import urllib.request
 
-SCRIPTS = Path(__file__).resolve().parent
-PATCH = SCRIPTS / "review.yml"
-ROUTES = SCRIPTS / "reviewers.json"
+REVIEWERS = {
+    "claude":   {"model": "hikari-claude/claude-opus-5-5", "reasoningEffort": "high"},
+    "gpt":      {"model": "hikari-gpt/gpt-6.3-astra", "reasoningEffort": "high"},
+    "deepseek": {"model": "deepseek/deepseek-flash", "reasoningEffort": "high"},
+    "gemini":   {"model": "hikari-gemini/gemini-4-carbon"},
+}
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_)[\w-]{20,}"
     r"|\bBearer\s+[\w./+~-]{16,}|\b(?:[\w-]*_)?(?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|PASSWORD)"
@@ -116,80 +120,98 @@ def report(text, mode, prior, claims):
 
 
 def failure_reason(output):
-    # Never echo the raw response, stderr, account information or reasoning stream.
+    # Never echo the raw response, account information or reasoning stream.
     upper = output.upper()
     for code in ("ACCOUNT_SIGN_IN_REQUIRED", "ACCOUNT_TOKEN_INVALID", "MISSING_CREDENTIAL",
-                 "QUOTA_EXCEEDED", "AUTHENTICATION_ERROR", "RATE_LIMIT_ERROR", "INVALID_API_KEY",
-                 "UNSUPPORTED_REASONING_EFFORT", "UNKNOWN_PROVIDER", "UNKNOWN_MODEL", "INVALID_REQUEST"):
+                 "QUOTA_EXCEEDED", "AUTHENTICATION_ERROR", "RATE_LIMIT", "INVALID_API_KEY",
+                 "UNSUPPORTED_REASONING_EFFORT", "UNKNOWN_MODEL", "INVALID_REQUEST",
+                 "NO_ACCOUNT", "MODEL_NOT_FOUND"):
         if code in upper:
             return code
-    return "cli_failed"
+    return None
 
 
-def reviewers(target):
-    routes = json.loads(ROUTES.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
-    if not isinstance(routes, dict) or not routes:
-        raise ValueError("empty reviewer catalog")
-    if target == "both":
-        names = ["claude", "deepseek"]
-    elif target == "all":
-        names = list(routes)
+def gateway_endpoint():
+    addr = os.environ.get("MAGPIE_ADDR", "").strip()
+    if not addr:
+        config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        try:
+            addr = json.loads((config_home / "magpie" / "gateway.json").read_text(encoding="utf-8"))["addr"]
+        except (OSError, ValueError, KeyError, TypeError):
+            addr = ""
+    addr = (addr or "127.0.0.1:3425").rstrip("/")
+    if "://" not in addr:
+        addr = "http://" + addr
+    return addr + "/v1/chat/completions"
+
+
+def reviewers(target, host=None):
+    available = ", ".join(REVIEWERS)
+    if host is not None and host not in REVIEWERS:
+        raise ValueError(f"unknown host {host!r}; available: {available}")
+    if target is None or target == "all":
+        names = [name for name in REVIEWERS if name != host]
     else:
         names = target.split(",")
-    if len(set(names)) != len(names) or any(name not in routes for name in names):
-        raise ValueError("unknown or duplicate reviewer")
+        if host in names:
+            raise ValueError("host cannot be its own reviewer")
+    if len(set(names)) != len(names) or any(name not in REVIEWERS for name in names):
+        raise ValueError(f"unknown or duplicate reviewer; available: {available}")
     selected = {}
     for name in names:
-        config = routes[name]
-        if (name in ("both", "all") or not re.fullmatch(r"[a-z][a-z0-9-]*", name)
+        config = REVIEWERS[name]
+        if (not re.fullmatch(r"[a-z][a-z0-9-]*", name)
                 or not isinstance(config, dict)
-                or not {"provider", "model"} <= config.keys() <= {"provider", "model", "reasoningEffort"}
+                or not {"model"} <= config.keys() <= {"model", "reasoningEffort"}
                 or not all(nonempty(value) for value in config.values())):
             raise ValueError("invalid reviewer definition")
-        if any((c["provider"], c["model"]) == (config["provider"], config["model"])
-               for c in selected.values()):
+        if any(c["model"] == config["model"] for c in selected.values()):
             raise ValueError("duplicate model route")
         selected[name] = config
     return selected
 
 
-def invoke(config, prompt, mode, prior, claims, timeout):
-    result = {"provider": config["provider"], "requested_model": config["model"],
-              "effort": config.get("reasoningEffort", "default")}
-    env = {k: v for k, v in os.environ.items() if k in (
-        "HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "USER", "HTTPS_PROXY", "NO_PROXY", "DSH_HOME"
-    )}
-    env.update(DSH_TELEMETRY_DISABLED="1", DSH_PERMISSION_MODE="read-only")
-    stage = "cli_envelope"
+def invoke(config, prompt, mode, prior, claims, timeout, endpoint):
+    result = {"model": config["model"], "effort": config.get("reasoningEffort", "default")}
+    body = {"model": config["model"], "messages": [{"role": "user", "content": prompt}]}
+    if "reasoningEffort" in config:
+        body["reasoning_effort"] = config["reasoningEffort"]
+    request = urllib.request.Request(
+        endpoint, data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    stage = "gateway_response"
     try:
-        with tempfile.TemporaryDirectory(prefix="multi-review-") as cwd:
-            # A per-process overlay keeps concurrent calls independent of desktop defaults.
-            selection = Path(cwd) / "selection.yml"
-            selection.write_text(json.dumps([{"id": "agent-default-model", "config": config}]),
-                                 encoding="utf-8")
-            cmd = ["dsh", "headless", "--patch", str(PATCH), "--patch", str(selection),
-                   "--permission-mode", "read-only", "--json", "-"]
-            proc = subprocess.run(cmd, cwd=cwd, input=prompt, env=env, timeout=timeout,
-                                  encoding="utf-8", capture_output=True)
-        if proc.returncode:
-            return dict(result, error=failure_reason(proc.stdout + proc.stderr), exit_code=proc.returncode)
-        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
-        if any(e.get("type") in ("tool_call", "tool_result", "error") for e in events):
-            return dict(result, error="unexpected_event")
-        ends = [e["reason"]["kind"] for e in events if e.get("phase") == "turn_end"]
-        if (ends != ["completed"] or events[0]["type"] != "session" or events[-1]["type"] != "final"
-                or events[-1]["reason"]["kind"] != "completed"
-                or events[0]["sessionId"] != events[-1]["sessionId"]):
-            return dict(result, error="incomplete_turn")
-        text = events[-1]["text"]
-        stage = "challenge" if claims else mode
-        return dict(result, report=report(text, mode, prior, claims))
-    except subprocess.TimeoutExpired:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        try:
+            text = exc.read().decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        return dict(result, error=failure_reason(text) or f"gateway_http_{exc.code}", status=exc.code)
+    except (TimeoutError, socket.timeout):
         return dict(result, error="timeout_outcome_unknown")
-    except FileNotFoundError:
-        return dict(result, error="cli_not_found")
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, (TimeoutError, socket.timeout)):
+            return dict(result, error="timeout_outcome_unknown")
+        return dict(result, error="gateway_unreachable")
     except OSError:
-        return dict(result, error="local_io_failed")
+        return dict(result, error="gateway_unreachable")
+    try:
+        envelope = json.loads(raw)
+        if isinstance(envelope.get("model"), str) and nonempty(envelope["model"]):
+            result["served_model"] = envelope["model"]
+        content = envelope["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise TypeError
+    except json.JSONDecodeError:
+        return dict(result, error="invalid_response", stage=stage, reason="invalid_json")
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return dict(result, error="invalid_response", stage=stage, reason="invalid_structure")
+    stage = "challenge" if claims else mode
+    try:
+        return dict(result, report=report(content, mode, prior, claims))
     except json.JSONDecodeError:
         return dict(result, error="invalid_response", stage=stage, reason="invalid_json")
     except (ValueError, KeyError, TypeError, IndexError, AttributeError):
@@ -219,8 +241,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=REVIEWS, default="code")
     parser.add_argument("--prior", type=Path, help='recheck only: previous claims {"R1":"..."}')
-    parser.add_argument("--to", default="claude,deepseek,gemini",
-                        help="default: claude,deepseek,gemini. Select by name, comma-separated names, both (Claude + DeepSeek), or all configured reviewers.")
+    parser.add_argument("--host",
+                        help="the current host model, as named in REVIEWERS; excluded from the default reviewers. Omit when the host is not configured there.")
+    parser.add_argument("--to",
+                        help="comma-separated reviewer names, or all. Default: all configured reviewers except --host.")
     parser.add_argument("--challenge", type=Path, help='JSON file with claims like {"Q1":"..."}')
     parser.add_argument("--supplement", type=Path, help="verified extra evidence for the challenge")
     parser.add_argument("--timeout", type=int, default=300, help="seconds per reviewer")
@@ -232,7 +256,7 @@ def main():
     if args.supplement and not args.challenge:
         parser.error("--supplement requires --challenge")
     try:
-        selected = reviewers(args.to)
+        selected = reviewers(args.to, args.host)
         payload = {"mode": args.mode, "evidence": sys.stdin.buffer.read().decode("utf-8")}
         prior = read_numbered(args.prior, "R") if args.prior else None
         claims = read_numbered(args.challenge, "Q") if args.challenge else None
@@ -253,8 +277,9 @@ def main():
             if SECRET.search(value):
                 parser.error("possible secret in review material, redact before sending")
     prompt = COMMON + (CHALLENGE if claims else REVIEWS[args.mode] + GAPS) + json.dumps(payload, ensure_ascii=False)
+    endpoint = gateway_endpoint()
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as pool:
-        jobs = {name: pool.submit(invoke, config, prompt, args.mode, prior, claims, args.timeout)
+        jobs = {name: pool.submit(invoke, config, prompt, args.mode, prior, claims, args.timeout, endpoint)
                 for name, config in selected.items()}
         results = {n: job.result() for n, job in jobs.items()}
     print(json.dumps(results, ensure_ascii=False, indent=2))
