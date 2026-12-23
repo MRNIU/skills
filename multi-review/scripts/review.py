@@ -12,11 +12,12 @@ import sys
 import urllib.error
 import urllib.request
 
+VERSION = r"(\d+(?:[.-]\d+)*)"
 REVIEWERS = {
-    "claude":   {"model": "hikari-claude/claude-opus-5-5", "reasoningEffort": "high"},
-    "gpt":      {"model": "hikari-gpt/gpt-6.3-astra", "reasoningEffort": "high"},
-    "deepseek": {"model": "deepseek/deepseek-flash", "reasoningEffort": "high"},
-    "gemini":   {"model": "hikari-gemini/gemini-4-carbon"},
+    "claude":   {"pattern": rf"hikari-claude/claude-opus-{VERSION}(?:\[1m\])?", "reasoningEffort": "high"},
+    "gpt":      {"pattern": rf"hikari-gpt/gpt-{VERSION}-astra", "reasoningEffort": "high"},
+    "deepseek": {"pattern": rf"deepseek/deepseek-(?:v?{VERSION}-)?flash", "reasoningEffort": "high"},
+    "gemini":   {"pattern": rf"hikari-gemini/gemini-{VERSION}-carbon"},
 }
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_)[\w-]{20,}"
@@ -131,7 +132,7 @@ def failure_reason(output):
     return None
 
 
-def gateway_endpoint():
+def gateway_api():
     addr = os.environ.get("MAGPIE_ADDR", "").strip()
     if not addr:
         config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
@@ -142,7 +143,22 @@ def gateway_endpoint():
     addr = (addr or "127.0.0.1:3425").rstrip("/")
     if "://" not in addr:
         addr = "http://" + addr
-    return addr + "/v1/chat/completions"
+    return addr + "/v1"
+
+
+def latest_model(pattern, models):
+    candidates = {}
+    for model in models:
+        model_id = model["id"]
+        match = re.fullmatch(pattern, model_id)
+        if not match:
+            continue
+        version = match[1]
+        if not version:  # DeepSeek's unversioned Flash alias carries the version in its label.
+            label = re.fullmatch(rf"DeepSeek V{VERSION} Flash", str(model.get("display_name", "")), re.I)
+            version = label[1] if label else "0"
+        candidates[model_id] = tuple(map(int, re.split(r"[.-]", version)))
+    return max(candidates, key=candidates.get, default=None)
 
 
 def reviewers(target, host=None):
@@ -157,18 +173,7 @@ def reviewers(target, host=None):
             raise ValueError("host cannot be its own reviewer")
     if len(set(names)) != len(names) or any(name not in REVIEWERS for name in names):
         raise ValueError(f"unknown or duplicate reviewer; available: {available}")
-    selected = {}
-    for name in names:
-        config = REVIEWERS[name]
-        if (not re.fullmatch(r"[a-z][a-z0-9-]*", name)
-                or not isinstance(config, dict)
-                or not {"model"} <= config.keys() <= {"model", "reasoningEffort"}
-                or not all(nonempty(value) for value in config.values())):
-            raise ValueError("invalid reviewer definition")
-        if any(c["model"] == config["model"] for c in selected.values()):
-            raise ValueError("duplicate model route")
-        selected[name] = config
-    return selected
+    return {name: REVIEWERS[name] for name in names}
 
 
 def invoke(config, prompt, mode, prior, claims, timeout, endpoint):
@@ -277,11 +282,28 @@ def main():
             if SECRET.search(value):
                 parser.error("possible secret in review material, redact before sending")
     prompt = COMMON + (CHALLENGE if claims else REVIEWS[args.mode] + GAPS) + json.dumps(payload, ensure_ascii=False)
-    endpoint = gateway_endpoint()
+    api = gateway_api()
+    try:
+        with urllib.request.urlopen(api + "/models", timeout=args.timeout) as response:
+            models = json.load(response)["data"]
+        if not isinstance(models, list) or not all(isinstance(m, dict) and nonempty(m.get("id")) for m in models):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError):
+        results = {name: {"error": "model_list_unavailable"} for name in selected}
+        print(json.dumps(results, indent=2))
+        return 1
+
+    results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as pool:
-        jobs = {name: pool.submit(invoke, config, prompt, args.mode, prior, claims, args.timeout, endpoint)
-                for name, config in selected.items()}
-        results = {n: job.result() for n, job in jobs.items()}
+        jobs = {}
+        for name, config in selected.items():
+            model = latest_model(config["pattern"], models)
+            if model is None:
+                results[name] = {"error": "no_matching_model"}
+                continue
+            jobs[name] = pool.submit(invoke, dict(config, model=model), prompt, args.mode, prior, claims,
+                                     args.timeout, api + "/chat/completions")
+        results.update((name, job.result()) for name, job in jobs.items())
     print(json.dumps(results, ensure_ascii=False, indent=2))
     return int(any("error" in r for r in results.values()))
 

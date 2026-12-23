@@ -73,4 +73,4 @@ done
 
 明确指定的深度优先。联合审查未指定深度时，明确要求对抗审查或涉及固件安全、控制权、失效保护等高风险决策会直接选择 Deep。反驳轮只发送待检验命题和必要证据。
 
-`multi-review` 需要 Python 3 和运行中的本机 magpie 网关。脚本直接请求网关的 `/v1/chat/completions`，不经过 DSH 等 agent CLI。网关地址取 `MAGPIE_ADDR`，未设置时读 `~/.config/magpie/gateway.json`，默认 `127.0.0.1:3425`。按 [review.py](multi-review/scripts/review.py) 中 `REVIEWERS` 的模型 id 在 magpie 中暴露模型；凭据和路由由 magpie 管理。审查会把选定的材料发给相应供应商，使用前确认允许外发的范围。
+`multi-review` 需要 Python 3 和运行中的本机 magpie 网关。脚本从 `/v1/models` 选择 [review.py](multi-review/scripts/review.py) 中各指定系列的最新版本，再直接请求网关的 `/v1/chat/completions`。网关地址取 `MAGPIE_ADDR`，未设置时读 `~/.config/magpie/gateway.json`，默认 `127.0.0.1:3425`。模型可见性、凭据和路由由 magpie 管理。审查会把选定的材料发给相应供应商，使用前确认允许外发的范围。

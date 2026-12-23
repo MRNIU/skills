@@ -111,6 +111,6 @@ python3 "$runner" --host claude --mode design --to "${participants:?请指定本
 
 模型和认证分开维护。在 magpie 中配置供应商、账号、暴露给 agent 的模型和路由；凭据由 magpie 管理，不要在项目或 Skill 中写入密钥。agent 的默认模型不控制审查。
 
-`scripts/review.py` 内的 `REVIEWERS` 是审查别名、magpie 模型 id（`provider/model`）和可选 reasoningEffort 的唯一项目内来源。Skill 描述不重复维护模型版本。报告实际参与者时，按本轮配置和网关回执说明请求模型及可确认的实际结果，不把请求参数当作上游确认。新增参与者时先在 magpie 配好并暴露模型，再在 `REVIEWERS` 中登记别名。迁移机器时须在新机器配置对应的 magpie 网关、供应商与模型。
+`scripts/review.py` 的 `REVIEWERS` 定义供应商、模型系列和可选推理强度。每轮读取一次 magpie 的 `/v1/models`，在已暴露的模型中按数字版本选最新的 Claude Opus、GPT Astra、Gemini Carbon 和 DeepSeek Flash。DeepSeek Flash 的无版本别名按显示名识别版本。缺少匹配型号时该方报告 `no_matching_model`，其他方继续。网关列表读取失败时本轮报告 `model_list_unavailable`。按每轮结果中的 `model` 和 `served_model` 分别报告实际请求和网关回执。
 
 默认每方 300 秒，可用 `--timeout` 指定秒数。退出码 0 表示所选方返回结构有效，1 表示至少一方失败，2 表示输入拒绝。逐方查看 `report` 或 `error`。保留有效结果，注明阶段和失败原因。超时远端结果未知，不自动重发。
