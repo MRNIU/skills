@@ -107,10 +107,14 @@ python3 "$runner" --host claude --mode design --to "${participants:?请指定本
 
 ## 运行约束
 
-宿主机需要 Python 3 和运行中的 magpie 网关。脚本直接向网关的 OpenAI 兼容 `/v1/chat/completions` 发送单轮请求，不授予工具。网关地址取 `MAGPIE_ADDR` 环境变量；未设置时读 `~/.config/magpie/gateway.json` 的 `addr`，都不可用时回退 `127.0.0.1:3425`。请求带可选的 `reasoning_effort`，不保存会话，也不经过任何 agent CLI。回执中的 `served_model` 只是网关报告的值，区分请求参数与回执。不得静默换模型或降档。
+宿主机需要 Python 3 和运行中的 magpie 网关。脚本直接向网关的 OpenAI 兼容 `/v1/chat/completions` 发送单轮请求，不授予工具。网关地址取 `MAGPIE_ADDR` 环境变量；未设置时读 `~/.config/magpie/gateway.json` 的 `addr`，都不可用时回退 `127.0.0.1:3425`。脚本不保存会话，也不经过任何 agent CLI。回执中的 `served_model` 只是网关报告的值，区分请求参数与回执。不得静默换模型或降档。
 
 模型和认证分开维护。在 magpie 中配置供应商、账号、暴露给 agent 的模型和路由；凭据由 magpie 管理，不要在项目或 Skill 中写入密钥。agent 的默认模型不控制审查。
 
 `scripts/review.py` 的 `REVIEWERS` 定义供应商、模型系列和可选推理强度。每轮读取一次 magpie 的 `/v1/models`，在已暴露的模型中按数字版本选最新的 Claude Opus、GPT Astra、Gemini Carbon 和 DeepSeek Flash。DeepSeek Flash 的无版本别名按显示名识别版本。缺少匹配型号时该方报告 `no_matching_model`，其他方继续。网关列表读取失败时本轮报告 `model_list_unavailable`。按每轮结果中的 `model` 和 `served_model` 分别报告实际请求和网关回执。
+
+脚本根据审查模式和本轮 R、Q 编号生成 JSON Schema。GPT、Gemini 和 DeepSeek 使用 `response_format`，按配置传 `reasoning_effort`。Claude Opus 使用 `thinking.type=adaptive` 和 `output_config.effort=high`，通过 `output_config.format` 传 Schema，并在提示词中写明同一份约束。每次请求的 `max_tokens` 上限为 32768，模型声明更低上限时取较低值。供应商可能忽略格式或限制输出，所有报告均须通过本地校验。
+
+遇到 `output_truncated` 时记录停止原因和请求预算，整份截断报告作废。遇到 `invalid_response` 时按 `stage` 区分网关封装和审查正文，报告 `reason` 以及可用的行列、字段路径和 `detail`。HTTP 拒绝保留状态码和可识别的原因，如 `unsupported_thinking_mode`。不得根据残缺内容补造结论。
 
 默认每方 300 秒，可用 `--timeout` 指定秒数。退出码 0 表示所选方返回结构有效，1 表示至少一方失败，2 表示输入拒绝。逐方查看 `report` 或 `error`。保留有效结果，注明阶段和失败原因。超时远端结果未知，不自动重发。
