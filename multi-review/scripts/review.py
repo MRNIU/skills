@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Discover Magpie chat models and run independent, read-only reviews."""
+"""Run independent, read-only reviews with Magpie chat models."""
 
 import argparse
 import concurrent.futures
@@ -13,6 +13,12 @@ import sys
 import urllib.error
 import urllib.request
 
+DEFAULT_MODELS = (
+    "hikari-gpt/gpt-6.3-astra",
+    "hikari-claude/claude-opus-5-6",
+    "hikari-gemini/gemini-4-carbon",
+    "deepseek/deepseek-flash",
+)
 OUTPUT_BUDGET = 32768
 SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_)[\w-]{20,}"
@@ -66,60 +72,12 @@ def accepts_text(model):
     return True
 
 
-def version_tuple(value):
-    if not isinstance(value, str):
-        return None
-    match = re.fullmatch(r"v?(\d+(?:[.-]\d+)*)", value, re.I)
-    return tuple(map(int, re.split(r"[.-]", match[1]))) if match else None
-
-
-def model_series(model):
-    """Return a provider-scoped family and numeric version when the ID exposes them."""
-    model_id = model["id"]
-    provider, _, name = model_id.rpartition("/")
-    family = model.get("family")
-    version = version_tuple(str(model.get("version", "")))
-    if not nonempty(family) or version is None:
-        stem = re.sub(r"\[[^]]+\]$", "", name)
-        match = re.fullmatch(
-            r"(?P<family>.*?)-v?(?P<version>\d+(?:[.-]\d+)*)(?P<variant>-[a-z][a-z0-9_-]*)?",
-            stem,
-            re.I,
-        )
-        if match:
-            family = (match["family"] + (match["variant"] or "")).lower()
-            version = version_tuple(match["version"])
-        else:
-            label = str(model.get("display_name", ""))
-            label_match = re.search(r"\bv?(\d+(?:\.\d+)*)\b", label, re.I)
-            if label_match:
-                family = stem.lower()
-                version = version_tuple(label_match[1])
-    if not nonempty(family) or version is None:
-        return model_id, ()
-    key = provider + "/" + str(family).lower() if provider else str(family).lower()
-    return key, version
-
-
-def model_rank(model, version):
-    created = model.get("created_at") or model.get("created") or ""
-    return version, str(created), model["id"]
-
-
 def select_models(models, target, host):
     available = {model["id"]: model for model in models if accepts_text(model)}
-    latest = {}
-    for model in available.values():
-        family, version = model_series(model)
-        candidate = (model_rank(model, version), model)
-        if family not in latest or candidate[0] > latest[family][0]:
-            latest[family] = candidate
-
-    host_id = host if host in available else None
-    if target == "latest":
-        return {model["id"]: model for _, model in latest.values() if model["id"] != host_id}
+    if target is None:
+        return {name: available.get(name) for name in DEFAULT_MODELS if name != host}
     if target == "all":
-        return {model_id: model for model_id, model in available.items() if model_id != host_id}
+        return {name: model for name, model in available.items() if name != host}
 
     names = [name.strip() for name in target.split(",")]
     if not names or any(not name for name in names) or len(names) != len(set(names)):
@@ -283,7 +241,7 @@ def main():
     parser.add_argument("--list", action="store_true", help="show the current default model selection")
     parser.add_argument("--task", help="review instructions, including language, perspective, and format")
     parser.add_argument("--host", help="current host model ID to exclude from the default selection")
-    parser.add_argument("--to", default="latest", help="latest per series, all, or comma-separated Magpie model IDs")
+    parser.add_argument("--to", help="all or comma-separated Magpie model IDs (default: fixed reviewer list)")
     parser.add_argument("--timeout", type=int, default=300, help="seconds per model")
     args = parser.parse_args()
     if args.timeout <= 0:

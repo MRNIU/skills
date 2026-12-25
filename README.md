@@ -4,7 +4,7 @@
 
 | Skill | 用途 |
 | --- | --- |
-| [multi-review](multi-review/SKILL.md) | 由当前会话模型主持，通过 Magpie 动态邀请可用模型独立审查用户提供的材料。 |
+| [multi-review](multi-review/SKILL.md) | 由当前会话模型主持，通过 Magpie 邀请固定名单或用户指定的模型独立审查材料。 |
 | [smart-commit](smart-commit/SKILL.md) | 根据实际修改选择暂存范围，编写提交信息，按授权执行提交、推送或分支清理。 |
 | [upstream-pr-driver](upstream-pr-driver/SKILL.md) | 核实 PR 边界和依赖，起草、审查或发布 PR。涉及提交时配合 `smart-commit`。 |
 
@@ -63,6 +63,6 @@ done
 
 ## 多模型审查
 
-明确调用 multi-review 或要求跨模型审查时才向 Magpie 中的外部模型发送材料。默认选择每个可识别系列的最新版本，也可以在自然语言中指定全部模型、指定模型或调用数量。普通审查和本地独立子代理任务留在本地。
+明确调用 multi-review 或要求跨模型审查时才向 Magpie 中的外部模型发送材料。每轮默认使用 [review.py](multi-review/scripts/review.py) 中的 `DEFAULT_MODELS` 固定名单，排除主持模型。更新名单只需修改这一处。也可以在自然语言中指定全部模型、指定模型或调用数量。普通审查和本地独立子代理任务留在本地。
 
-multi-review 需要 Python 3 和运行中的本机 Magpie 网关。脚本每轮读取 /v1/models，按模型元数据和显示名称发现可用的文本模型，再请求 /v1/chat/completions。网关地址取 MAGPIE_ADDR，未设置时读 ~/.config/magpie/gateway.json，默认 127.0.0.1:3425。模型可见性、凭据和路由由 Magpie 管理。默认审查返回自然语言或 Markdown，结果校验不依赖模型输出 JSON。
+multi-review 需要 Python 3 和运行中的本机 Magpie 网关。脚本每轮读取 /v1/models 核对模型 ID 和文本能力，再请求 /v1/chat/completions。网关地址取 MAGPIE_ADDR，未设置时读 ~/.config/magpie/gateway.json，默认 127.0.0.1:3425。模型可见性、凭据和路由由 Magpie 管理。默认审查返回自然语言或 Markdown，结果校验不依赖模型输出 JSON。

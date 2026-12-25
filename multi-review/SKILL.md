@@ -1,6 +1,6 @@
 ---
 name: multi-review
-description: "仅在用户明确调用 multi-review 或要求多个模型联合审查时使用。通过本机 Magpie 发现并并行调用可用模型，由当前模型主持、核实和综合结果。"
+description: "仅在用户明确调用 multi-review 或要求多个模型联合审查时使用。通过本机 Magpie 并行调用固定名单中的审查模型，由当前模型主持、核实和综合结果。"
 disable-model-invocation: true
 ---
 
@@ -15,7 +15,7 @@ disable-model-invocation: true
 ## 默认行为
 
 1. 从用户请求中提取审查对象、目标、背景、约束、语言和输出要求。仅在缺失信息会实质改变结果时询问。
-2. 读取 Magpie 的当前模型目录。默认选择每个可识别模型系列的最新版本，排除当前主持模型。无法可靠归类的可用文本模型仍作为独立候选保留。
+2. 每轮默认使用 scripts/review.py 中的 DEFAULT_MODELS 固定名单。通过 --host 传入当前主持模型的 Magpie ID，脚本自动排除该 ID。名单中的模型不可用时，报告缺席并继续调用其余模型。新增或升级默认模型时，只需手动更新 DEFAULT_MODELS。
 3. 将足以独立理解任务的必要材料并行发送给所选模型。外部模型没有工具、仓库或设备访问权。
 4. 主持者独立阅读各方结果，区分共同发现、独有发现、分歧、事实和推断。重要分歧按需补证或组织后续质疑。
 5. 按用户指定的语言、视角、轮次和格式交付。说明实际参与情况、失败或超时，以及影响结论的覆盖限制。
@@ -24,16 +24,14 @@ disable-model-invocation: true
 
 ## 模型选择和调用
 
-随附的 scripts/review.py 每轮读取 Magpie 的 /v1/models，使用 /v1/chat/completions 调用模型。模型、账号、凭据和路由由 Magpie 管理。
+随附的 scripts/review.py 每轮读取 Magpie 的 /v1/models 核对模型 ID 和文本能力，使用 /v1/chat/completions 调用模型。账号、凭据和路由由 Magpie 管理。默认省略 --to。仅在用户明确要求全部可用模型时使用 --to all，指定模型时使用逗号分隔的 Magpie ID。
 
-常用调用方式如下。
+示例中的 HOST_MODEL_ID 需填入当前主持模型的完整 Magpie ID，REVIEWER_IDS 需填入用户指定的模型 ID 列表。
 
     python3 scripts/review.py --list
-    python3 scripts/review.py --task '从首次使用者角度审查，最后用中文给出三条建议' < packet.txt
-    python3 scripts/review.py --to all --task '独立审查这份方案' < packet.txt
-    python3 scripts/review.py --to 'hikari-claude/claude-opus-5-6,hikari-gemini/gemini-4-carbon' --task '用英文审查' < packet.txt
-
---host 接受当前主持模型的 Magpie ID，并从默认候选中排除。
+    python3 scripts/review.py --host "${HOST_MODEL_ID:?}" --task '从首次使用者角度审查，最后用中文给出三条建议' < packet.txt
+    python3 scripts/review.py --host "${HOST_MODEL_ID:?}" --to all --task '独立审查这份方案' < packet.txt
+    python3 scripts/review.py --host "${HOST_MODEL_ID:?}" --to "${REVIEWER_IDS:?}" --task '用英文审查' < packet.txt
 
 默认报告是模型返回的自然语言或 Markdown。脚本解析文本响应及纯文本内容块，不要求模型生成 JSON。
 
